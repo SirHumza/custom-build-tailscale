@@ -224,6 +224,28 @@
     <p class="note" id="sunshine-state" style="margin: 12px 0 0"></p>
   </section>
 
+  <section class="panel hidden" id="langamepanel">
+    <h2>LAN game peer (join a friend's game)</h2>
+    <p class="note">For a PC game running on this PS4 (for example under Wine/OrbisDesk) that plays over a LAN.
+      Apps on the PS4 cannot reach tailnet addresses directly, so name the device running the same game and its
+      game port is made available on this console over TCP and UDP. In the game, connect to <code>127.0.0.1</code>
+      and the port below (27015 unless the game uses another).</p>
+    <div class="hostrow">
+      <input type="text" id="langame-host" class="host" placeholder="Device name or address" list="peernames"
+        aria-label="LAN game peer device" autocomplete="off">
+      <input type="number" id="langame-port" class="port" placeholder="27015" min="1" max="65535"
+        aria-label="Game port on the device">
+    </div>
+    <div class="actions">
+      <button id="btn-langame">Save</button>
+    </div>
+    <p class="hint">Leave the device empty and save to turn this off. To <b>host</b> a game on this PS4 instead,
+      leave this off and make sure the port is listed under Settings → UDP ports (27015 is listed by default);
+      the other device then connects to this PS4's tailnet name or address. Joining and hosting on the same
+      port at once does not work: pick one per session, and set this up before starting the game.</p>
+    <p class="note" id="langame-state" style="margin: 12px 0 0"></p>
+  </section>
+
   <section class="panel hidden" id="wakepanel">
     <h2>Wake a device at home</h2>
     <p class="note">A sleeping PC cannot be reached over Tailscale, but this console is on the same home network and
@@ -263,7 +285,7 @@
         </label>
         <label class="field">UDP ports reachable from the tailnet
           <input type="text" id="set-udp" autocomplete="off">
-          <span class="hint">Comma separated. 9295, 9296, 9297, 9302 are Remote Play's; 47998, 47999, 48000 are a Sunshine host's on the console, such as ProsperoSunshine. Empty turns inbound UDP off.</span>
+          <span class="hint">Comma separated. 9295, 9296, 9297, 9302 are Remote Play's; 47998, 47999, 48000 are a Sunshine host's on the console, such as ProsperoSunshine; 27015 is the usual LAN game port (for hosting a game on the console). Empty turns inbound UDP off.</span>
         </label>
         <label class="field">TCP ports never exposed to the tailnet
           <input type="text" id="set-blocked" autocomplete="off">
@@ -658,7 +680,7 @@ async function refresh() {
     row(dl, 'Name', s.dnsName || s.hostname);
     if (s.ips.length) row(dl, 'Tailnet address', s.ips);
     if (s.tailnet) row(dl, 'Tailnet', s.tailnet);
-    if (s.ips.length) row(dl, 'Reachable from tailnet', 'every open TCP port' + (s.udpPorts.length ? '; UDP ' + s.udpPorts.join(', ') + ' (Remote Play)' : '')
+    if (s.ips.length) row(dl, 'Reachable from tailnet', 'every open TCP port' + (s.udpPorts.length ? '; UDP ' + s.udpPorts.join(', ') : '')
       + (s.allowFrom === 'own' ? '; only from your own devices' : ''));
     if (keyText) row(dl, 'Key expires', keyText);
     if (s.dns) row(dl, 'Name lookups', s.dns);
@@ -705,6 +727,18 @@ async function refresh() {
   $('sunshine-state').textContent = s.sunshineHosts.length
     ? s.sunshineHosts.map(h => h.host + ': add ' + h.address + ' in Moonlight').join('. ') + '.'
     : 'No Sunshine host is forwarded.';
+
+  // LAN game peer. Same rule as the other panels: only rebuild the fields
+  // from the daemon's state while the user is not editing them.
+  const game = s.lanGame || {host: '', port: 27015, address: '127.0.0.1:27015'};
+  $('langamepanel').classList.toggle('hidden', s.state !== 'Running' && !game.host);
+  if (!langameDirty) {
+    $('langame-host').value = game.host || '';
+    $('langame-port').value = game.port && game.port !== 27015 ? game.port : '';
+  }
+  $('langame-state').textContent = game.host
+    ? 'Peer ' + game.host + ':' + game.port + ' — in the game on the PS4, connect to ' + game.address + '.'
+    : 'No LAN game peer is set: games hosted on this PS4 are reachable at its tailnet address.';
 
   // Devices to wake.
   $('wakepanel').classList.toggle('hidden', s.state !== 'Running' && !s.wake.length);
@@ -907,6 +941,20 @@ $('btn-wakes').onclick = async () => {
 
 // The diagnostics file is a plain download; the session cookie covers it.
 $('btn-diag').onclick = () => { location.href = '/api/diagnostics'; };
+
+// LAN game peer.
+let langameDirty = false;
+$('langame-host').oninput = () => { langameDirty = true; };
+$('langame-port').oninput = () => { langameDirty = true; };
+$('btn-langame').onclick = async () => {
+  const peer = {
+    host: $('langame-host').value.trim(),
+    port: parseInt($('langame-port').value, 10) || 0,
+  };
+  langameDirty = false;
+  await act('/api/langame', '', peer);
+  refresh();
+};
 
 // Game streaming hosts.
 $('btn-addhost').onclick = () => { $('hostrows').append(hostRow('', 0)); hostsDirty = true; };

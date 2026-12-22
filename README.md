@@ -1,4 +1,27 @@
-# OrbisTunnel
+# OrbisTunnel — custom build (`custom-build-tailscale`)
+
+> **Custom build.** This repository is a personal fork of
+> [SirHumza/OrbisTunnel](https://github.com/SirHumza/OrbisTunnel) with
+> LAN game networking added, for running PC games on the PS4 (Wine /
+> OrbisDesk) against a friend's PC on the same tailnet. It is **not** the
+> upstream release. Build it with
+> `VERSION=0.1.0-lan27015 GOROOT=<patched-go> PS4_PAYLOAD_SDK=<sdk> ./build.sh`.
+>
+> **What's different in this custom build**
+>
+> - **LAN game peer (joining):** set a peer device and one game port
+>   (default `27015`, configurable) and that port is forwarded from
+>   `127.0.0.1` on the PS4 to the peer over **both TCP and UDP** — new
+>   `lanGamePeer` config field, a "LAN game peer" panel on the status page
+>   (`POST /api/langame`), and port-conflict checks against Sunshine hosts
+>   and user forwards.
+> - **LAN game hosting:** `27015` joins the default inbound UDP ports for
+>   new configs (Remote Play's `9295, 9296, 9297, 9302` stay), and inbound
+>   TCP — already forwarded automatically — now also tries the console's
+>   LAN address for services bound to it instead of loopback (some Wine
+>   games bind that way).
+> - Everything else is upstream OrbisTunnel unchanged: Remote Play, FTP,
+>   payload loader, Taildrop, web UI, login, lock file, tuning.
 
 Tailscale on a jailbroken PS4.
 
@@ -28,6 +51,10 @@ UDP ports Remote Play needs to `127.0.0.1` on the console.
   at the PS4's tailnet address / MagicDNS name.
 - **Forwards UDP ports for Remote Play.** Listens on the tailnet address and
   relays to `127.0.0.1` (default: `9295, 9296, 9297, 9302`).
+- **LAN game support (custom build).** Port `27015` (configurable) is in the
+  default inbound UDP list, and a "LAN game peer" can be forwarded to
+  `127.0.0.1` over TCP+UDP so a PS4 game can join a peer's game. See
+  [LAN games](#lan-games-custom-build).
 - **Extra outbound forwards.** Relay a localhost TCP/UDP port on the console
   to a tailnet host, for apps that can't deal with tailnet addresses.
 - **Web status page and JSON API** on port `8888`: login, settings, config,
@@ -98,7 +125,7 @@ path:
      "hostname": "ps4",
      "webAddr": ":8888",
      "authKey": "tskey-auth-REPLACE_ME",
-     "udpPorts": [9295, 9296, 9297, 9302],
+     "udpPorts": [9295, 9296, 9297, 9302, 27015],
      "acceptRoutes": false,
      "priority": "low",
      "checkUpdates": false
@@ -188,7 +215,8 @@ It's a free download with a paid unlock for the full features.
 If pairing fails, double-check Tailscale/VPN is off during step 4, both
 devices are on the same Wi-Fi, the code hasn't expired, and the Account ID is
 the numeric one. If it pairs but won't connect over Tailscale, check that
-`udpPorts` still includes `9295, 9296, 9297, 9302`, that `allowFrom` and your
+`udpPorts` still includes `9295, 9296, 9297, 9302` (plus `27015` on this
+custom build), that `allowFrom` and your
 tailnet ACLs let the iPhone reach the PS4, and that the iPhone's Tailscale is
 actually connected.
 
@@ -196,7 +224,56 @@ actually connected.
 
 Register the console on the same LAN first, then point Chiaki at the PS4's
 tailnet IP or MagicDNS name instead of its LAN IP. OrbisTunnel already
-forwards TCP `9295` plus UDP `9295, 9296, 9297, 9302` by default.
+forwards TCP `9295` plus UDP `9295, 9296, 9297, 9302` (and, on this custom
+build, the LAN game port `27015`) by default.
+
+## LAN games (custom build)
+
+For a PC game running on the PS4 through Wine/OrbisDesk, playing LAN
+multiplayer with a PC on the same tailnet — for example Dark Souls II with
+a LAN co-op mod, on the usual game port `27015` (TCP and UDP). Tailscale
+runs inside this payload, not in the console's network stack, so the game
+itself can never dial a tailnet address directly. OrbisTunnel bridges the
+gap in whichever direction the session needs; pick one per session.
+
+**Joining a game hosted on the other PC.** Set the peer on the status page
+(**LAN game peer** panel: device name, port `27015`) or in `config.json`:
+
+```json
+{
+  "lanGamePeer": { "host": "friend-pc", "port": 27015 }
+}
+```
+
+The port is then forwarded from `127.0.0.1` on the PS4 to `friend-pc`,
+over TCP and UDP alike. In the game on the PS4, connect/join using
+`127.0.0.1` (and port `27015`, or your configured port) instead of the
+peer's tailnet address. Set this up before starting the game.
+
+**Hosting a game on the PS4.** Leave the LAN game peer off, and make sure
+the game port is in `udpPorts` (it is, by default, in new configs of this
+build; on an older config add `27015` under Settings → UDP ports). Inbound
+TCP is forwarded automatically. The other PC then connects to this PS4's
+tailnet address or MagicDNS name (`ps4.<your-tailnet>.ts.net`) on the game
+port — exactly as if the PS4 were a PC on the tailnet. The game should
+listen on all interfaces (`0.0.0.0`); inbound TCP also tries the console's
+LAN address for games bound specifically to it.
+
+Notes and limits:
+
+- Joining and hosting use the same local port, so they cannot run at the
+  same time: with a peer set, the port is forwarded *out* and is not
+  exposed inbound. Clear the peer (empty host) to host.
+- The peer field takes one device at a time. Change it when you play with
+  someone else.
+- The other PC needs the game listening on that port and its firewall must
+  allow TCP+UDP `27015` from the tailnet; your tailnet ACLs must allow the
+  two devices to talk on that port.
+- Existing configs keep their own `udpPorts` list; upgrading this build
+  does not rewrite it. Add `27015` once (Settings or `config.json`) if it
+  is missing.
+- This bridges the *connection*; anything a game does with LAN broadcast
+  discovery on the physical network still stays on the physical network.
 
 ## Configuration
 
@@ -216,7 +293,8 @@ page. Fields are optional unless noted.
 | `acceptRoutes` | `false` | Use subnet routes advertised by other tailnet devices. |
 | `sunshineHosts` | empty | Sunshine hosts (Tailscale addresses) to relay from localhost. |
 | `forwards` | empty | Extra localhost → tailnet TCP/UDP forwards. |
-| `udpPorts` | `[9295, 9296, 9297, 9302]` | Console UDP ports reachable from the tailnet; `[]` disables inbound UDP. |
+| `udpPorts` | `[9295, 9296, 9297, 9302, 27015]` | Console UDP ports reachable from the tailnet; `[]` disables inbound UDP. `27015` is the LAN game port (custom build). |
+| `lanGamePeer` | empty | Custom build: `{"host": "<peer>", "port": 27015}` forwards that port over TCP+UDP from `127.0.0.1` to the peer, so a game on the PS4 joins the peer's game at `127.0.0.1`. Empty host/off to host a game instead. Port defaults to `27015`. |
 | `blockedPorts` | empty | Local TCP ports never exposed to the tailnet. |
 | `allowFrom` | `"all"` | `"own"` restricts access to devices owned by the same user. |
 | `receiveDir` | `"/data/tailscale/received"` | Taildrop receive folder. |
@@ -284,6 +362,12 @@ it is firmware-specific, so it runs on all jailbroken firmware:
 Not tested: other jailbreaks or console models,
 the Android version of PXPlay, other Remote Play clients, Taildrop, Sunshine,
 subnet routes, or exit-node behavior.
+
+Custom build additions (this repo): host `go test ./...` passes, including
+tests for the LAN game peer's rules, its status-page endpoint and port
+conflicts, the default UDP list, and dialing a service bound to the LAN
+address. The LAN game path itself (Wine game ↔ tailnet peer) still needs
+on-console testing.
 
 ## Building
 

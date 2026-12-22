@@ -29,10 +29,25 @@ var remotePlayUDPPorts = []uint16{9295, 9296, 9297, 9302}
 // 48010) are covered by the TCP forwarding.
 var sunshineHostUDPPorts = []uint16{47998, 47999, 48000}
 
+// lanGameDefaultPort is the UDP/TCP port LAN multiplayer games commonly use
+// (Source-engine and Steamworks LAN games, Dark Souls II co-op mods and the
+// like). Custom build: it is part of the default inbound UDP list so a game
+// hosted on the console (for example a Windows game under Wine/OrbisDesk) is
+// reachable from a tailnet peer without extra setup. Its TCP traffic needs
+// no listing: inbound TCP is forwarded to localhost automatically. The port
+// stays configurable through the lanGamePeer setting (joining a peer) and
+// the udpPorts list (hosting).
+const lanGameDefaultPort uint16 = 27015
+
+// lanGameUDPPorts are the inbound UDP ports of a LAN game hosted on the
+// console.
+var lanGameUDPPorts = []uint16{lanGameDefaultPort}
+
 // defaultUDPPorts is the list a new config starts with: Remote Play's UDP
-// ports. Other ports (for example a Sunshine host on the console) can be
-// added in the config or on the status page.
-var defaultUDPPorts = slices.Clone(remotePlayUDPPorts)
+// ports plus the LAN game port. Other ports (for example a Sunshine host on
+// the console) can be added in the config or on the status page, and ports
+// can be removed there too.
+var defaultUDPPorts = append(slices.Clone(remotePlayUDPPorts), lanGameUDPPorts...)
 
 // udpExposer keeps a set of the console's UDP ports reachable on its tailnet
 // addresses.

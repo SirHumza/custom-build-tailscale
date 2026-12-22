@@ -39,6 +39,16 @@ type sunshineInfo struct {
 	Address string `json:"address"`
 }
 
+// lanGameInfo is the LAN game peer as the status page shows it. Custom
+// build; the zero value means no peer is set.
+type lanGameInfo struct {
+	Host string `json:"host"`
+	Port int    `json:"port"`
+	// Address is what to enter as the peer address in a game on the
+	// console.
+	Address string `json:"address"`
+}
+
 type statusInfo struct {
 	Version  string     `json:"version"`
 	State    string     `json:"state"`
@@ -60,6 +70,8 @@ type statusInfo struct {
 	// UserForwards are the forwards the user set up, as opposed to the ones
 	// that belong to a Sunshine host.
 	UserForwards []forwardRule `json:"userForwards"`
+	// LanGame is the LAN game peer, if one is set.
+	LanGame lanGameInfo `json:"lanGame"`
 	// Wake lists the devices the page can wake.
 	Wake []wakeTarget `json:"wake"`
 	// DNS says where the daemon looks names up.
@@ -125,6 +137,7 @@ func (d *daemon) webHandler() http.Handler {
 		"/api/quit":       d.handleQuit,
 		"/api/uninstall":  d.handleUninstall,
 		"/api/sunshine":   d.handleSunshine,
+		"/api/langame":    d.handleLANGame,
 		"/api/forwards":   d.handleForwards,
 		"/api/pingpeer":   d.handlePingPeer,
 		"/api/testtarget": d.handleTestTarget,
@@ -222,6 +235,9 @@ func (d *daemon) handleStatus(w http.ResponseWriter, r *http.Request) {
 	info.Wake = append([]wakeTarget{}, d.cfg.Wake...)
 	for _, h := range d.cfg.SunshineHosts {
 		info.SunshineHosts = append(info.SunshineHosts, sunshineInfo{Host: h.Host, Port: h.basePort(), Address: h.clientAddress()})
+	}
+	if d.cfg.LANGamePeer != nil && d.cfg.LANGamePeer.Host != "" {
+		info.LanGame = lanGameInfo{Host: d.cfg.LANGamePeer.Host, Port: int(d.cfg.LANGamePeer.basePort()), Address: d.cfg.LANGamePeer.address()}
 	}
 	if newerVersion(version, d.latest.Version) {
 		info.LatestVersion, info.UpdateURL = d.latest.Version, d.latest.URL
@@ -351,6 +367,15 @@ func (d *daemon) handleSunshine(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d.mu.Lock()
+	// A Sunshine host's ports must not collide with the LAN game peer's or a
+	// user forward's port on this console.
+	reserved := append(d.cfg.lanGameRules(), d.cfg.Forwards...)
+	conflict, other, taken := findRuleConflict(sunshineRules(hosts), reserved)
+	if taken {
+		d.mu.Unlock()
+		http.Error(w, fmt.Sprintf("%v and %v use the same port on this console", conflict, other), http.StatusBadRequest)
+		return
+	}
 	d.cfg.SunshineHosts = hosts
 	cfg := d.cfg
 	d.mu.Unlock()
@@ -360,6 +385,76 @@ func (d *daemon) handleSunshine(w http.ResponseWriter, r *http.Request) {
 	d.logf("sunshine hosts set to %v", hosts)
 	if err := d.fwd.set(d.localForwardRules()); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	io.WriteString(w, "ok\n")
+}
+
+// handleLANGame sets (or clears, with an empty host) the LAN game peer:
+// the tailnet device whose game port is forwarded from 127.0.0.1 here, over
+// TCP and UDP. It saves the config and applies it at once.
+func (d *daemon) handleLANGame(w http.ResponseWriter, r *http.Request) {
+	var peer lanGamePeer
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&peer); err != nil {
+		http.Error(w, "bad request: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	peer.Host = strings.TrimSpace(peer.Host)
+	if peer.Port == lanGameDefaultPort {
+		peer.Port = 0
+	}
+	if err := validateLANGamePeer(peer); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	// The peer's port must be free on this console: not a Sunshine host's,
+	// not a user forward's, and not already listened on (for example by a
+	// game that is already running and hosting; to host, clear the peer
+	// instead of forwarding).
+	d.mu.Lock()
+	reserved := append(sunshineRules(d.cfg.SunshineHosts), d.cfg.Forwards...)
+	conflict, other, taken := findRuleConflict(peer.rules(), reserved)
+	running := map[forwardRule]bool{}
+	for _, rule := range d.fwd.rules() {
+		running[rule] = true
+	}
+	d.mu.Unlock()
+	if taken {
+		http.Error(w, fmt.Sprintf("%v and %v use the same port on this console", conflict, other), http.StatusBadRequest)
+		return
+	}
+	for _, rule := range peer.rules() {
+		if rule.Proto != "tcp" || running[rule] {
+			continue
+		}
+		_, portStr, _ := net.SplitHostPort(rule.Listen)
+		if portStr == strconv.Itoa(int(d.webPort)) {
+			http.Error(w, fmt.Sprintf("port %s on the console is used by this page", portStr), http.StatusConflict)
+			return
+		}
+		if c, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", portStr), 500*time.Millisecond); err == nil {
+			c.Close()
+			http.Error(w, fmt.Sprintf("port %s on the console is already in use by something else (is a game already running and listening there? to host a game, clear the LAN game peer instead)", portStr), http.StatusConflict)
+			return
+		}
+	}
+
+	d.mu.Lock()
+	if peer.Host == "" {
+		d.cfg.LANGamePeer = nil
+	} else {
+		p := peer
+		d.cfg.LANGamePeer = &p
+	}
+	cfg := d.cfg
+	d.mu.Unlock()
+	if err := saveConfig(d.cfgPath, cfg); err != nil {
+		d.logf("saving config: %v", err)
+	}
+	d.logf("LAN game peer set to %v", peer)
+	if err := d.fwd.set(d.localForwardRules()); err != nil {
+		http.Error(w, "saved, but not everything could be started: "+err.Error(), http.StatusConflict)
 		return
 	}
 	io.WriteString(w, "ok\n")
@@ -503,7 +598,7 @@ func (d *daemon) handleForwards(w http.ResponseWriter, r *http.Request) {
 func (d *daemon) checkForwardPorts(rules []forwardRule) (forwardRule, error) {
 	d.mu.Lock()
 	webPort, proxyPort := d.webPort, d.proxyPort
-	sunshine := sunshineRules(d.cfg.SunshineHosts)
+	reserved := append(sunshineRules(d.cfg.SunshineHosts), d.cfg.lanGameRules()...)
 	d.mu.Unlock()
 	running := map[forwardRule]bool{}
 	for _, r := range d.fwd.rules() {
@@ -515,10 +610,10 @@ func (d *daemon) checkForwardPorts(rules []forwardRule) (forwardRule, error) {
 		if r.Proto == "tcp" && (uint16(port) == webPort || (proxyPort != 0 && uint16(port) == proxyPort)) {
 			return r, fmt.Errorf("port %d on the console is used by this page or the HTTP proxy", port)
 		}
-		for _, s := range sunshine {
+		for _, s := range reserved {
 			_, sp, _ := net.SplitHostPort(s.Listen)
 			if s.Proto == r.Proto && sp == portStr {
-				return r, fmt.Errorf("%s port %d on the console is used by game streaming", r.Proto, port)
+				return r, fmt.Errorf("%s port %d on the console is used by game streaming or a LAN game", r.Proto, port)
 			}
 		}
 		if r.Proto != "tcp" || running[r] {

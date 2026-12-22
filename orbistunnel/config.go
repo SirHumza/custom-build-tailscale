@@ -54,6 +54,12 @@ type config struct {
 	// Forwards are extra local forwards: a localhost port on the console
 	// relayed to a host on the tailnet.
 	Forwards []forwardRule `json:"forwards,omitempty"`
+	// LANGamePeer, custom build, is the tailnet device whose LAN game this
+	// console joins: its game port (TCP and UDP, default 27015) is forwarded
+	// from 127.0.0.1 on the console, so a game here connects to
+	// 127.0.0.1:<port>. Nil (or an empty host) turns it off; to host a game
+	// instead, leave it off and keep the port in UDPPorts.
+	LANGamePeer *lanGamePeer `json:"lanGamePeer,omitempty"`
 	// UDPPorts lists the console's UDP ports that are reachable from the
 	// tailnet. The default covers PS4 Remote Play and a Sunshine host on the
 	// console. An empty list turns inbound UDP off.

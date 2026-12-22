@@ -87,6 +87,85 @@ func sunshineRules(hosts []sunshineHost) []forwardRule {
 	return rules
 }
 
+// lanGamePeer is, custom build, the one tailnet device whose LAN game this
+// console joins. A game running on the console (for example a Windows game
+// under Wine) cannot dial tailnet addresses, so the peer's game port is made
+// available on 127.0.0.1 instead, over both TCP and UDP on the same port.
+// Hosting the other way round needs no peer: inbound TCP is automatic and
+// the port just has to be in udpPorts (27015 by default).
+type lanGamePeer struct {
+	Host string `json:"host"`
+	// Port is the game's port, the same on the peer and on 127.0.0.1 here.
+	// 0 means the default, 27015.
+	Port uint16 `json:"port,omitempty"`
+}
+
+func (p lanGamePeer) basePort() uint16 {
+	if p.Port == 0 {
+		return lanGameDefaultPort
+	}
+	return p.Port
+}
+
+// rules returns the forwards that make the peer's LAN game appear on
+// 127.0.0.1, on the same port it really uses. The ports have to match: the
+// game on the console is pointed at 127.0.0.1:<port>.
+func (p lanGamePeer) rules() []forwardRule {
+	if p.Host == "" {
+		return nil
+	}
+	port := strconv.Itoa(int(p.basePort()))
+	return []forwardRule{
+		{"tcp", net.JoinHostPort("127.0.0.1", port), net.JoinHostPort(p.Host, port)},
+		{"udp", net.JoinHostPort("127.0.0.1", port), net.JoinHostPort(p.Host, port)},
+	}
+}
+
+// address is what to enter as the peer address in a game on the console to
+// reach the LAN game peer.
+func (p lanGamePeer) address() string {
+	return net.JoinHostPort("127.0.0.1", strconv.Itoa(int(p.basePort())))
+}
+
+// lanGameRules returns the LAN game peer's forwards, if one is set.
+func (cfg config) lanGameRules() []forwardRule {
+	if cfg.LANGamePeer == nil {
+		return nil
+	}
+	return cfg.LANGamePeer.rules()
+}
+
+// validateLANGamePeer checks a LAN game peer. An empty host is fine and
+// means the peer is off; the port is then ignored.
+func validateLANGamePeer(p lanGamePeer) error {
+	if p.Host != "" && !validHostName(p.Host) {
+		return fmt.Errorf("%q does not look like a host name or address", p.Host)
+	}
+	return nil
+}
+
+// rulePort is a rule's protocol and local port, the parts that must not be
+// used by two forwards at once.
+func rulePort(r forwardRule) string {
+	_, port, _ := net.SplitHostPort(r.Listen)
+	return r.Proto + " " + port
+}
+
+// findRuleConflict reports the first pair of rules, one from each list, that
+// want the same protocol and local port on the console.
+func findRuleConflict(a, b []forwardRule) (forwardRule, forwardRule, bool) {
+	seen := map[string]forwardRule{}
+	for _, r := range b {
+		seen[rulePort(r)] = r
+	}
+	for _, r := range a {
+		if other, taken := seen[rulePort(r)]; taken {
+			return r, other, true
+		}
+	}
+	return forwardRule{}, forwardRule{}, false
+}
+
 // validateSunshineHosts checks that the hosts can be forwarded side by side.
 // They all share 127.0.0.1, so each needs its own set of ports, which means
 // each must use a different port setting in Sunshine.

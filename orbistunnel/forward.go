@@ -46,7 +46,7 @@ func (d *daemon) forwardToLocalhost(src, dst netip.AddrPort) (handler func(net.C
 		// console as a relay.
 		return nil, false
 	}
-	local, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(int(port))), 2*time.Second)
+	local, err := dialLocalService(port)
 	if err != nil {
 		return nil, false
 	}
@@ -62,6 +62,26 @@ func (d *daemon) forwardToLocalhost(src, dst netip.AddrPort) (handler func(net.C
 		d.logf("forward %v -> localhost:%d", src, port)
 		pipe(c, local)
 	}, true
+}
+
+// dialLocalService opens a connection to a service on the console. Most
+// services listen on every address or on loopback, which the first dial
+// reaches. A service bound to the console's LAN address specifically (some
+// games under Wine do this) is only reachable at that address, so it is
+// tried next; if nothing listens there either, the first error stands and
+// the tailnet peer still sees an ordinary refusal.
+func dialLocalService(port uint16) (net.Conn, error) {
+	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(int(port)))
+	c, err := net.DialTimeout("tcp", addr, 2*time.Second)
+	if err == nil {
+		return c, nil
+	}
+	if ip := lanIP(); ip != "127.0.0.1" {
+		if c, err2 := net.DialTimeout("tcp", net.JoinHostPort(ip, strconv.Itoa(int(port))), 2*time.Second); err2 == nil {
+			return c, nil
+		}
+	}
+	return nil, err
 }
 
 // addressedTo reports whether dst is one of the node's own addresses.
