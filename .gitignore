@@ -1,0 +1,12 @@
+# Build output
+/dist/
+/out/
+/.gocache/
+/.gotmp/
+/goroot/
+*.log
+
+# Local secrets and tooling
+/.secrets/
+*.key
+.DS_Store
