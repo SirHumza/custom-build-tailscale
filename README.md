@@ -23,6 +23,111 @@
 > - Everything else is upstream OrbisTunnel unchanged: Remote Play, FTP,
 >   payload loader, Taildrop, web UI, login, lock file, tuning.
 
+## Get this on your PS4 (custom build quickstart)
+
+You need: a jailbroken PS4 with GoldHEN and an ELF loader on port `9021`,
+a Tailscale account (a reusable auth key makes login headless), and a
+computer on the same LAN as the PS4. Find the PS4's LAN IP
+(e.g. `192.168.1.50`) under Settings → Network on the console.
+
+### 1. Build the two files
+
+The built files are not in this repo, so build them on your computer
+(patched Go 1.27.1 + ps4-payload-sdk needed — see
+[docs/BUILDING.md](docs/BUILDING.md)):
+
+```bash
+git clone https://github.com/SirHumza/custom-build-tailscale.git
+cd custom-build-tailscale
+VERSION=0.1.0-lan27015 GOROOT=<patched-go-tree> PS4_PAYLOAD_SDK=<ps4-payload-sdk> ./build.sh
+```
+
+That leaves you two files in `dist/`: `orbistunnel.elf` (small launcher)
+and `orbistunnel.go` (the big Go image). They go to two different places
+on the PS4 — keep the names exactly.
+
+### 2. Copy the files to the PS4
+
+First create the folder `/data/tailscale/` on the PS4 (e.g. in your FTP
+client). Then, from your computer (GoldHEN FTP listens on port `2121`):
+
+```bash
+curl -T dist/orbistunnel.elf --user anonymous: ftp://<ps4-lan-ip>:2121/data/payloads/orbistunnel.elf
+curl -T dist/orbistunnel.go  --user anonymous: ftp://<ps4-lan-ip>:2121/data/tailscale/orbistunnel.go
+```
+
+Yes, really two folders: the launcher lives with your other payloads, and
+the Go image is always loaded from `/data/tailscale/orbistunnel.go`. If
+nothing seems to happen later, this is the step that went wrong.
+
+### 3. Make the config file
+
+Create `/data/tailscale/config.json` (keep it private — it holds your auth
+key). Joining a friend's game looks like this:
+
+```json
+{
+  "hostname": "ps4",
+  "webAddr": ":8888",
+  "authKey": "tskey-auth-REPLACE_ME",
+  "udpPorts": [9295, 9296, 9297, 9302, 27015],
+  "lanGamePeer": { "host": "friend-pc", "port": 27015 },
+  "acceptRoutes": false,
+  "priority": "low",
+  "checkUpdates": false
+}
+```
+
+`host` is the friend PC's name on your tailnet (or its `100.x` address);
+`port` is the game's port — use `27015` unless your game uses another.
+Leave the whole `lanGamePeer` line out (or set `"host": ""`) if you want
+to *host* games on the PS4 instead; then `27015` in `udpPorts` is what
+lets your friend reach it. No auth key? Leave it out and log in from the
+status page in step 5 instead.
+
+### 4. Start the payload
+
+Tell the ELF loader to load the launcher:
+
+```bash
+python3 - <<'EOF'
+import socket
+s = socket.create_connection(("<ps4-lan-ip>", 9021), 5)
+s.sendall(b"file:/data/payloads/orbistunnel.elf\n")
+s.shutdown(socket.SHUT_WR)
+s.close()
+EOF
+```
+
+### 5. Check it's on the tailnet
+
+Open `http://<ps4-lan-ip>:8888/` on your computer. It should come up and,
+once logged in (auth key, browser login, or approving the PS4 in the
+[Tailscale admin console](https://login.tailscale.com/admin/machines) if it
+asks), show a `100.x` tailnet address. Quick check from the other PC:
+`curl http://<ps4-tailnet-ip>:8888/api/ping` should print the version.
+
+### 6. Play
+
+- **Joining your friend's game:** in the status page's *LAN game peer*
+  panel, enter the friend's device and port `27015`, click **Save**, and
+  only then start the game. In the game on the PS4, connect to
+  `127.0.0.1` port `27015` — not to the friend's tailnet address; the
+  tunnel does that part. Your friend hosts as usual (their firewall must
+  allow TCP+UDP `27015`).
+- **Hosting on the PS4:** clear the LAN game peer (empty device → Save),
+  make sure `27015` is listed in Settings → UDP ports, start the game,
+  and your friend connects to this PS4's tailnet name/address on `27015`.
+
+Joining and hosting can't run at once on the same port — one direction at
+a time, set up before you start the game. Details and limits:
+[LAN games](#lan-games-custom-build) below.
+
+If it doesn't start: check `/data/tailscale/` exists and both files are
+in place with the exact names, then read `launcher.log` and
+`tailscale.log` in `/data/tailscale/` over FTP. To update later, replace
+both files and load the payload again — your config and login are kept.
+
 Tailscale on a jailbroken PS4.
 
 I built this so my PS4 can join my tailnet without a VPN router or a tun/tap
