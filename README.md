@@ -17,6 +17,11 @@ against a friend's PC on the same Tailscale network.
 >   PS4 game → friend's PC.
 > - Remote Play and everything else in normal OrbisTunnel still work
 >   exactly as before.
+>
+> **Don't want to build it yourself?** Download `orbistunnel.elf` and
+> `orbistunnel.go` from the
+> [latest release](https://github.com/SirHumza/custom-build-tailscale/releases/latest)
+> and skip Step 1.
 
 ---
 
@@ -52,10 +57,15 @@ exactly the gap this build bridges.
 
 ---
 
-## Step 1 — Build the files (on your computer)
+## Step 1 — Get the files
 
-You need the patched Go toolchain and ps4-payload-sdk — full instructions
-in [docs/BUILDING.md](docs/BUILDING.md). Then:
+**Easiest:** download `orbistunnel.elf` and `orbistunnel.go` from the
+[latest release](https://github.com/SirHumza/custom-build-tailscale/releases/latest),
+then jump to Step 2.
+
+**Or build them yourself** on your computer. You need the patched Go
+toolchain and ps4-payload-sdk — full instructions in
+[docs/BUILDING.md](docs/BUILDING.md). Then:
 
 ```bash
 git clone https://github.com/SirHumza/custom-build-tailscale.git
